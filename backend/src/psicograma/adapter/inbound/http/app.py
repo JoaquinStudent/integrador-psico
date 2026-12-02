@@ -18,10 +18,33 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ....config.settings import get_settings
 from ...outbound.postgres.store import Conflict, NotFound
-from .routers import analysis, audio, catalogs, dashboard, patients, reports, sessions
+from .routers import (
+    analysis,
+    appointments,
+    audio,
+    catalogs,
+    dashboard,
+    google,
+    patients,
+    profile,
+    reports,
+    sessions,
+)
 
 PROBLEM_JSON = "application/problem+json"
 logger = logging.getLogger("psicograma")
+
+
+def _restriccion(exc: IntegrityError) -> tuple[str, str]:
+    """(constraint, sqlstate) sin el mensaje: el DETAIL de Postgres trae los valores
+    de la fila ("Key (created_by, document_number)=(..., 12345678) already exists"),
+    y eso es el documento de un paciente. Con asyncpg el error util cuelga de `__cause__`."""
+    for e in (exc.orig, getattr(exc.orig, "__cause__", None)):
+        nombre = getattr(e, "constraint_name", None)
+        estado = getattr(e, "sqlstate", None)
+        if nombre or estado:
+            return nombre or "?", estado or "?"
+    return "?", "?"
 
 
 def _problem(request: Request, status: int, title: str, detail: str) -> JSONResponse:
@@ -98,7 +121,11 @@ def create_app() -> FastAPI:
         esta probando entradas. Se registra del lado del servidor y al cliente se
         le dice lo justo.
         """
-        logger.warning("violacion de integridad en %s: %s", request.url.path, exc.orig)
+        constraint, sqlstate = _restriccion(exc)
+        logger.warning(
+            "violacion de integridad en %s: constraint=%s sqlstate=%s",
+            request.url.path, constraint, sqlstate,
+        )
         return _problem(
             request,
             409,
@@ -106,8 +133,27 @@ def create_app() -> FastAPI:
             "La operacion viola una restriccion de integridad de los datos.",
         )
 
+    @app.exception_handler(Exception)
+    async def inesperado(request: Request, exc: Exception) -> JSONResponse:
+        """Un 500 tambien debe llegar al navegador como 500.
+
+        Este handler corre fuera del middleware de CORS: sin la cabecera a mano, el
+        navegador descarta la respuesta y el frontend ve "no se pudo conectar", que
+        manda a buscar un problema de red donde hay un error del servidor.
+        """
+        logger.exception("error no controlado en %s", request.url.path)
+        resp = _problem(request, 500, "Error interno", "El servidor tuvo un problema.")
+        origen = request.headers.get("origin")
+        if origen in settings.cors_origins:
+            resp.headers["Access-Control-Allow-Origin"] = origen
+            resp.headers["Vary"] = "Origin"
+        return resp
+
     app.include_router(catalogs.router, prefix=settings.api_prefix)
     app.include_router(patients.router, prefix=settings.api_prefix)
+    app.include_router(profile.router, prefix=settings.api_prefix)
+    app.include_router(appointments.router, prefix=settings.api_prefix)
+    app.include_router(google.router, prefix=settings.api_prefix)
     app.include_router(sessions.router, prefix=settings.api_prefix)
     app.include_router(analysis.router, prefix=settings.api_prefix)
     app.include_router(audio.router, prefix=settings.api_prefix)

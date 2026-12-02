@@ -1,6 +1,6 @@
 # SPEC-S5-06: Retirar el Acceso Directo a la Base de Datos del Navegador
 
-> Estado: DONE | Sprint: 5 | Epica: Frontend | Realiza: RNF-12, RNF-13
+> Estado: SPEC_READY | Sprint: 5 | Epica: Frontend | Realiza: RNF-12, RNF-13
 
 ---
 
@@ -154,7 +154,7 @@ criterio que la declara cerrada.
 | `frontend/src/lib/supabase.ts` | Modificar (solo Auth y Realtime) |
 | `frontend/src/pages/*.tsx` | Modificar los que consultaban Supabase |
 | `frontend/.env.example` | Modificar (anadir la URL de la API) |
-| `frontend/CLAUDE.md` | Modificar (el stack ya no incluye acceso directo a datos) |
+| Guia del frontend (`frontend/README.md`) | Modificar (el stack ya no incluye acceso directo a datos) |
 
 ---
 

@@ -81,7 +81,7 @@ Solo lectura. Reemplazan las constantes que hoy estan escritas a mano en el fron
 | Metodo y ruta | Proposito |
 |---|---|
 | `GET /tests` | Tests disponibles y bloqueados |
-| `GET /tests/{code}/indicators` | Los 201 indicadores PBLL con su seccion y categoria. Soporta `?detection=auto\|semi\|manual` y `?section=A-1` |
+| `GET /tests/{code}/indicators` | Los 183 indicadores PBLL activos con su seccion y categoria. Soporta `?detection=auto\|semi\|manual` y `?section=A-1` |
 | `GET /catalogs/quick-marks` | Las 6 marcas rapidas |
 | `GET /catalogs/attitudes` | Actitudes observables |
 
@@ -192,18 +192,20 @@ y siempre como `status='suggestion'`. Ninguna sugerencia entra al informe sin va
 | 6 | Observaciones conductuales | Observaciones + marcas + transcripcion | Si |
 | 7 | Indicadores de recursos expresivos (A) | Solo `session_indicators` con `status='validated'` | Si |
 | 8 | Indicadores de contenido (B) | Solo `session_indicators` con `status='validated'` | Si |
-| 9 | Conclusiones del profesional | **Se entrega vacia** | No |
+| 9 | Conclusiones del profesional | **Sugerencia de recomendaciones**, marcada y sin validar (DT-034). Vacia si no hay indicadores validados | Si |
 
-**Solo 4 de 9 secciones usan LLM.** Las otras 5 son plantillas deterministas.
+**Solo 4 de 9 secciones usan LLM** (5, 7, 8 y la sugerencia de la 9). Las otras 5 son plantillas deterministas.
 
 **Reglas duras del generador**, no negociables:
 
 1. El prompt recibe **unicamente** indicadores con `status='validated'`. Nunca sugerencias
    pendientes, nunca el catalogo completo.
 2. Cada parrafo de las secciones 7 y 8 cita la seccion del manual que lo origina.
-3. La seccion 9 se entrega vacia. La conclusion diagnostica la escribe el psicologo: es la linea que
-   el Capitulo 1 del proyecto declara y defiende ("no emite diagnosticos ni sustituye el juicio
-   clinico").
+3. La seccion 9 solo lleva una **sugerencia** de orientacion (seguimiento, reevaluacion, derivacion si el
+   profesional lo considera), con prompt propio que prohibe diagnosticar, tratar y medicar. Llega con
+   `is_ai_generated=true` y `edited_by_examiner=false`, y la validacion del informe responde 409 hasta
+   que el profesional la guarde. La conclusion y cualquier diagnostico siguen siendo suyos: es la linea
+   que el Capitulo 1 declara y defiende ("no emite diagnosticos ni sustituye el juicio clinico").
 4. Con cero indicadores validados, las secciones 7 y 8 salen vacias. No se rellenan.
 
 ### Salud
@@ -246,3 +248,20 @@ Los tres primeros grupos son los que la demo necesita:
 
 Mientras 4-6 no existan, el frontend sigue con Supabase directo para esas rutas. Es deuda explicita:
 la frontera no esta cerrada hasta que `grep -r "supabase.from" frontend/src/` no devuelva nada.
+
+---
+
+## Agenda y Google Calendar (SPEC-CAL-01)
+
+| Metodo | Ruta | Descripcion |
+|---|---|---|
+| GET | `/appointments?desde&hasta` | Citas del examinador, por fecha |
+| POST | `/appointments` | `{patient_id, test_code, starts_at, ends_at, notes}` → 201. 409 si se cruza con otra cita activa o el paciente esta inactivo. Responde `google_sync`: `off` / `ok` / `error` |
+| PATCH | `/appointments/{id}` | Mueve la cita (`starts_at`, `ends_at`) o cambia la nota; solo `scheduled` |
+| POST | `/appointments/{id}/cancel` | Libera el horario y borra el evento de Google |
+| POST | `/appointments/{id}/start` | Crea la sesion (`setup`) y enlaza `session_id`; 409 si ya no esta pendiente |
+| GET | `/integrations/google` | `{configured, connected, connected_at}` |
+| POST | `/integrations/google/connect` | `{url}` de consentimiento de Google (state firmado, 10 min) |
+| GET | `/integrations/google/callback` | **Sin Bearer** (lo abre Google). **No guarda nada**: redirige a `FRONTEND_URL/ajustes?google_code=…&google_state=…` (o `?google=cancelado`) |
+| POST | `/integrations/google/complete` | `{code, state}` **con la sesion del usuario**. 403 si el `state` no lo emitio ese mismo usuario; 502 si Google rechaza el codigo. Guarda el token cifrado |
+| DELETE | `/integrations/google` | Desautoriza el token y borra la conexion; las citas se conservan |

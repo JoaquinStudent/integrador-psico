@@ -1,28 +1,28 @@
 # memory.md — Registro de Decisiones y Estado del Sistema
 
-> Ultima actualizacion: 2026-10-01
+> Ultima actualizacion: 2026-09-29
 
 ---
 
 ## Estado del Sistema
 
-> Corte: 01/10/2026
+> Corte: 29/09/2026
 
 | Componente | Estado | Notas |
 |---|---|---|
-| Supabase | Operativo | Proyecto nuevo `gfqdxrnvameusgjmeadi`, PostgreSQL 17.6. El proyecto v1 queda intacto como rollback |
+| Supabase | Operativo | Proyecto **nuevo** `gfqdxrnvameusgjmeadi`, PostgreSQL 17.6. El proyecto v1 queda intacto como rollback |
 | Schema v2 (2FN) | **Aplicado** | 22 tablas, RLS en todas, ninguna FK sin indice |
 | Seed de catalogos | **Aplicado** | 201 indicadores, 18 secciones, 4 categorias, 6 marcas, 8 actitudes |
 | Storage | Operativo | Bucket privado `session-files`, 50 MB, 4 policies, rutas `sessions/{id}/...` |
-| Auth | Operativo | Supabase Auth con **firma ES256** asimétrica; el backend verifica contra JWKS |
-| Backend FastAPI | **Operativo completo** | CRUD de pacientes/sesiones, dibujo, observaciones, métricas, catálogo, audio con Whisper, redacción asistida OpenRouter, borrador 9 secciones, editor, validación y panel |
+| Auth | Operativo | Supabase Auth con **firma ES256**; el backend verifica contra el JWKS |
+| Backend FastAPI | **Rutas de sesiones, análisis y audio** | CRUD de pacientes/sesiones, dibujo, observaciones, métricas, indicadores y upload de audio; transcripción requiere proveedor |
 | Dominio | Operativo | Medicion objetiva + motor de reglas, Python puro, frontera verificada por `check-hexagon.sh` |
-| Repositorios | Operativo | Repositorios de dominio + `store.py` con propagación de identidad y aislamiento multitenant |
-| Tests backend | **119 en verde** | 47 de dominio (sin red) + 72 de integración y adaptadores |
-| Frontend: canvas, realtime, layout, design system | Operativo | Canvas reactivo, espejo por WebSocket, stepper responsive corregido y guards en vivo |
-| Frontend: capa de datos | **Migrada** | 116 módulos transformados limpios en build de producción; todas las llamadas desacopladas vía `apiClient` |
-| Deploy | Pendiente | Ni frontend ni backend desplegados en producción |
-| Git | Operativo | PR #1 a #4 mergeados en `main` (commit `6effdf8`), rama de trabajo al día |
+| Repositorios | Operativo | 3 puertos implementados + `store.py` para el CRUD sin dominio |
+| Tests backend | **67 en verde** | 14 de dominio (sin red) + 53 de integracion contra la base real. ~5 min de corrida |
+| Frontend: canvas, realtime, layout, design system | Operativo | Sin cambios; el canvas y el espejo no pasan por el backend |
+| Frontend: capa de datos | **Migrada** | No quedan llamadas `supabase.from`, Storage ni Edge Functions fuera de Auth/Realtime; usa `apiClient` |
+| Deploy | Pendiente | Ni frontend ni backend desplegados |
+| Git | Operativo | `origin/srs-specs-y-esquema-2fn`. **`main` esta 8 commits atras** |
 
 ---
 
@@ -75,30 +75,22 @@
 > **6 sprints + 1 auditoria** (ver `spec/SPEC-INDEX.md`). Los sprints 0 a 3 de
 > arriba corresponden a los sprints 1 a 4 de la numeracion nueva.
 
-### Sprint 5 — Rearquitectura (2026-09-28 / 30)
+### Sprint 5 — Rearquitectura (2026-09-28 / 29)
 
 | Tarea | Estado | Notas |
 |---|---|---|
 | S5-01 Esquema 2FN | DONE | 22 tablas aplicadas en el proyecto nuevo. RLS en todas, ninguna FK sin indice |
-| S5-02 Catalogo en base de datos | DONE | 201 indicadores sembrados. `seed-catalog.mjs` verificado; `check-sql.py` cruza reset, schema y seed |
-| S5-03 Dominio, puertos y servicios | DONE | Medicion y motor de reglas portados de TS. Dominio puro hexagonal |
-| S5-04 Repositorios y propagacion de identidad | DONE | Repositorios Postgres y stores CRUD conectados con `set_config` y `SET LOCAL ROLE authenticated` |
-| S5-05 Endpoints de analisis y audio | DONE | Análisis, catálogo, métricas, upload de audio y transcriptor Whisper alineado |
-| S5-06 Retirar el acceso directo a BD | DONE | Consumidores migrados íntegramente a `apiClient` (116 módulos Vite en verde) |
-| S5-07 Migraciones versionadas | DONE | Migraciones `001` y `002` creadas en `sdd/database/migrations/` y ejecutadas |
+| S5-02 Catalogo en base de datos | DONE | 201 indicadores sembrados. `seed-catalog.mjs` falla si el catalogo es inconsistente; `check-sql.py` cruza reset, schema y seed sin conectarse |
+| S5-03 Dominio, puertos y servicios | DONE | Medicion y motor de reglas portados de TS. 14 tests sin red. Corrige E-002 |
+| S5-04 Repositorios y propagacion de identidad | **EN PROCESO** | Repositorios de dibujo/indicadores y stores CRUD conectados; faltan pruebas contra el entorno configurado y cerrar el rol sin `BYPASSRLS` |
+| S5-05 Endpoints de analisis y audio | **PARCIAL** | Análisis determinista, indicadores y upload de audio expuestos; Whisper/LLM quedan en fallback controlado sin claves |
+| S5-06 Retirar el acceso directo a BD | **PARCIAL AVANZADO** | Consumidores migrados a `apiClient`; falta cerrar Realtime privado y completar carga de imágenes/transcripciones |
+| S5-07 Migraciones Alembic | **IMPLEMENTADO LOCALMENTE** | Alembic, revisión inicial no destructiva y guardas creadas; falta ejecutar `current/upgrade` contra Supabase con backup |
 
-### Sprint 6 — Informe, PDF y Cierre Funcional (2026-09-28 / 2026-10-01)
-
-| Tarea | Estado | Notas |
-|---|---|---|
-| S6-01 Borrador de 9 secciones | DONE | Generador determinista + adaptador OpenRouter para secciones 5, 7 y 8 con fallback |
-| S6-02 Editor del informe | DONE | Navegación por secciones, edición en tiempo real y persistencia en backend |
-| S6-03 Flujo de validación | DONE | Validación profesional y firma con sellado de fecha |
-| S6-04 Exportación a PDF | DONE | Generación y descarga de PDF clínico estructurado |
-| S6-05 Baja lógica y privacidad | DONE | Anonimización con `patients.anonymized_at` (RNF-16) |
-| S6-06 Panel consolidado | DONE | Dashboard conectado a endpoints agregados del backend |
-
-**Infraestructura y calidad actual:** 119 tests automatizados en verde (47 unitarios de dominio + 72 de integración/adaptadores), esquema 2FN con RLS en Supabase, y cliente web completamente desacoplado de la base de datos.
+**Infraestructura resuelta esta semana:** proyecto Supabase nuevo, bucket privado
+`session-files` con sus 4 policies, y los dos scripts de verificacion
+(`smoke-test.py`, `check-storage.py`) para que cualquiera del equipo compruebe su
+entorno sin depender de nadie.
 
 ---
 
@@ -319,6 +311,31 @@ Lo que evita la repeticion: dos tests que corren con una conexion **que salta RL
 
 ---
 
+### DT-033: C y D salen del motor; el catalogo queda en 183 indicadores
+**Fecha:** 2026-10-28
+**Contexto:** El Capitulo 1 entregado excluye las categorias C (expresiones de conflicto) y D (mecanismos de defensa) citando a Lin et al. (2022): los indicadores de los tests proyectivos de dibujo no predicen de forma confiable problemas de salud mental, y por eso el sistema no diagnostica. El motor cargaba las cuatro categorias (201 indicadores). Un evaluador que leyera ambos lo veia. Era R-01.
+**Decision:** Se alinea el codigo con el Capitulo 1, no al reves: cambiar el Capitulo 1 obligaba a rehacer la cita que sostiene el argumento etico del proyecto. Se retiran los 18 indicadores `EXP-*` y `DEF-*` y sus secciones de `pbll-indicators.ts`, que es la unica fuente (el generador del seed y el frontend la leen). Quedan **183 indicadores: 23 auto, 20 semi, 140 manual, en 16 secciones y 2 categorias**.
+**Impacto:** Un seed hace upsert y nunca borra, asi que una base sembrada antes sigue teniendo las filas de C y D. `seed-catalog.mjs` emite ahora un `UPDATE ... SET is_active = false` (con `WHERE`) que las desactiva sin borrarlas, porque `session_indicators` puede citarlas; `repositories.py` ya filtraba `is_active`. **Hay que volver a correr `seed-catalog.sql` en Supabase**: hasta entonces `test_catalogo_de_indicadores` falla con 201 != 183, y eso es correcto. Las cifras de antes (25 semi, 153 manual) incluian C y D.
+
+---
+
+### DT-034: La seccion 9 pasa de vacia a sugerencia revisable
+**Fecha:** 2026-10-28
+**Contexto:** La 9 salia vacia siempre (SPEC-AUD-03, escenario 2): el examinador no encontraba recomendaciones en el informe y tenia que escribir todo desde cero.
+**Decision:** La IA propone recomendaciones **de orientacion** en la 9 con un prompt propio (`SISTEMA_RECOMENDACIONES`): puede sugerir seguimiento, reevaluacion o derivacion si el profesional lo considera; no puede diagnosticar, tratar ni medicar, y cita el manual. El dominio sigue sin llamar al modelo: `compose_report` entrega la 9 vacia y `hechos_recomendaciones()` produce el material, o `None` si no hay indicadores validados.
+**Impacto:** La sugerencia llega con `is_ai_generated=true` y sin `edited_by_examiner`; `ReportStore.validate` responde 409 hasta que el profesional la guarde (aceptarla tal cual cuenta como revisarla). Asi se conserva la regla de SPEC-AUD-03: ninguna sugerencia sin validar llega al informe firmado. Si el modelo falla, la 9 queda vacia y se reporta en `pending_sections`.
+
+---
+
+### DT-035: El lienzo del paciente, y el bug de los tiempos que el backend no podia ver
+**Fecha:** 2026-10-28
+**Contexto:** `saveDrawingData` mandaba `stroke.points[0].t` como `started_at_ms`. Ese `t` es relativo al trazo, asi que valia ~0 en todos: `latency_ms` salia siempre 0 y `pause_count` siempre 0 (el hueco `inicio_siguiente - fin_anterior` nunca superaba el umbral). E-002 se dio por resuelto "en el backend", pero el contrato del backend (offsets absolutos desde la consigna) nunca se cumplio desde el cliente. Los indicadores de tiempo de la seccion A-5 del manual salian mal en el analisis y en el informe.
+**Decision:** `Stroke.t0` (pen-down, epoch ms) y `offsetsDeTrazo(t0, puntos, inicioToma)` en `canvas/timing.ts`. El cero es el montaje de la pantalla de dibujo (la consigna), no el reloj del servidor: asi la latencia y las pausas dependen de un solo reloj, el de la tablet. Las pausas en vivo usan la misma funcion.
+**Tambien:** (1) RF-17 estaba escrito a mano como `'horizontal'`. La hoja se entrega horizontal (guion del manual) y sigue a la pantalla hasta el primer trazo, donde se fija; la orientacion real se guarda y se muestra al examinador, y "giro la hoja" es `orientacion != ORIENTACION_ENTREGA`. (2) Rechazo de palma: con lapiz el tacto se ignora, y un solo puntero a la vez. (3) Dibujo incremental con `getCoalescedEvents` en vez de repintar toda la hoja. (4) "Termine" pide confirmacion neutra, un fallo de guardado deja el dibujo en pantalla y se puede reintentar, y hay un borrador en `localStorage` por si la tablet se recarga. (5) Se quito "Puedes tomarte el tiempo que necesites": el guion dice que la consigna "es esa y no se amplia", y el tiempo es un indicador (A-5).
+**Impacto:** Los dibujos guardados antes de este cambio tienen latencia y pausas en 0 y no se pueden recuperar. Sin color, grosor, guias ni mensajes de aliento: todo eso es estimulo en un test proyectivo. La logica pura se prueba con `npm test` (`node --test`, sin dependencias nuevas).
+
+---
+
 ## Lecciones Aprendidas
 
 | ID | Sprint | Leccion |
@@ -369,7 +386,34 @@ Ver `informe-sprints.md` para el detalle y el estado. Los que bloquean:
 
 | ID | Riesgo |
 |---|---|
-| R-01 | El Capitulo 1 declara 149 indicadores y excluye las categorias C y D; el motor carga 201 en 4 categorias. **Decision pendiente del equipo** |
+| R-01 | CERRADO por DT-033: C y D se retiraron del motor (183 activos). Queda corregir las cifras del Capitulo 1 |
 | R-05 | La linea base de tiempos es irrecuperable si el centro adopta el sistema antes de medirla. Sin ella no hay Capitulo 4 |
 | R-07 | RNF-13 (canales privados de realtime) no se cumple, ver DT-026 |
 | R-08 | El rol de conexion tiene `BYPASSRLS`, ver DT-027 |
+
+### DT-036 — Agenda de citas y Google Calendar (SPEC-CAL-01)
+- **Decision:** citas propias (`appointments`) con sincronizacion **App → Google**, un solo sentido, permiso `calendar.events`. La cita existe aunque Google falle (`google_sync = error`).
+- **Privacidad:** el evento lleva solo las iniciales del paciente y un enlace a la app (regla pura en `domain/services/appointments.py`, con test). El nombre de un paciente de salud mental no debe vivir en servidores de Google.
+- **Sin cruces:** validacion en la app (mensaje claro) + `EXCLUDE USING gist` en la base (cubre la carrera). Las canceladas liberan el horario.
+- **Token:** refresh token cifrado con Fernet con una clave **propia y obligatoria** (`GOOGLE_TOKEN_KEY`); sin ella Google queda deshabilitado. Nada se deriva del secreto JWT de Supabase, y el `state` se firma con una clave derivada de la de cifrado (revision de seguridad del 28/10/2026). **OAuth en dos pasos:** el callback que abre Google solo redirige a la app con el codigo; `POST /integrations/google/complete` lo canjea **con la sesion del usuario** y exige que el `state` lo haya emitido ese mismo usuario (un `state` filtrado no sirve para vincular un calendario ajeno). Los ids que llegan por la URL (`?cita=`) se validan como UUID antes de usarse en una ruta. El callback OAuth no trae Bearer: la identidad sale de un `state` JWT firmado de 10 min con `uso=google-oauth`.
+- **Pendiente:** aplicar migracion `0003_citas_y_google` (exige extension `btree_gist`), probar OAuth real, publicar la app en Google Cloud (en modo "Prueba" el refresh token caduca a los 7 dias).
+
+### DT-037 — Auditoria de UX/UI en navegador (28/10/2026)
+- **Causa raiz de varios fallos visuales:** el CSS usaba 5 variables nunca definidas (`--color-action`, `--color-background`, `--radius-md`, `--text-secondary`, `--border`): fondos y botones invisibles (p. ej. "Generar informe" y "Guardar verificacion" en el analisis). Se definen como alias en `:root`.
+- **Datos:** "Ultima evaluacion" mostraba la fecha de registro del paciente; "Evaluaciones" contaba canceladas. Ahora son sesiones `completed` y `completed_at`.
+- **Flujo:** una sesion en `setup` (sin consentimiento) ya no abre la toma; el panel y la ficha mandaban toda sesion a la pantalla en vivo (ahora `accionDeSesion`); `alert()` reemplazados por `Toast`; ruta 404; un 500 del backend ya no se ve como "sin conexion" (handler con CORS).
+- **Rendimiento:** `GET /sessions` hacia 2 consultas por sesion (N+1): 6,7 s -> ~2,5 s con 11 sesiones. Queda ~1,2 s de latencia base por peticion contra la base remota (AUD-04).
+- **Pendiente declarado:** las notas del paciente viven en `localStorage` (no estan en la base).
+
+### DT-038 — Informe del Avance 3 en Markdown (28/10/2026)
+- **Ubicacion:** `entregas/avance-3/informe/` (00 a 07 + `anexos-charter-gantt-actualizado.md`); medicion en `entregas/avance-3/medicion/`.
+- **Criterio de redaccion:** no se afirma lo que no se midio. Se retiraron del Capitulo 2 la «mediana empirica de 60 min» y el rango esperado «15 a 25 min» (no tenian medicion); el Capitulo 4 deja la variable dependiente **sin cifras** y marca con ⚠️ lo pendiente.
+- **Hallazgo de coherencia:** RF-31 (sugerencia asistida) y RF-34 (motor configurable) quedan **parciales**: el modelo de lenguaje no propone los 20 semiautomaticos y las reglas de los 23 automaticos estan en codigo. RF-03 y RF-09 tambien parciales (Anexo 14: 28 verificados, 9 sin verificar, 4 parciales).
+- **Verificacion en vivo (28/10):** con dos pestañas se comprobaron espejo, metricas, conexion de la tablet, consigna/cierre y la generacion del borrador (Anexo 14: 33 verificados). El Anexo 5 (`anexo-5-prototipos/`) guarda 24 capturas reales. **Pendientes del equipo:** datos de la empresa y su vision/mision; referencias MINSA 2025a, Frank, Machover, Cockburn; regenerar el modelo fisico (24 tablas); capturas; corregir los `.xlsx` de Charter y Gantt; tags en GitHub (el README de la raiz, backend y frontend ya existen); SUS; firma del centro; medicion real.
+
+### DT-039 — Base vacia el 28/10/2026 y reorganizacion de `sdd/database/`
+- **Suceso:** el proyecto de Supabase del backend quedo con `public` sin tablas (cuentas de Auth y 13 archivos de Storage intactos). Causa no confirmada; el efecto coincide con `reset.sql`, un script destructivo que convivia con los demas y cuyo encabezado decia «ejecutar primero».
+- **Decision:** `reset.sql` pasa a `sdd/database/peligro/reset-DESTRUCTIVO.sql` con aviso; la reconstruccion queda en `sdd/database/desde-cero/` con pasos numerados (01 a 11), una guia (`00-LEEME.md`) y `generar.py`, que **deriva** los pasos de `schema.sql` y `seed-catalog.sql` y verifica que reconstruyen las fuentes.
+- **Por que partido:** el SQL Editor corta el texto pegado de archivos grandes (el catalogo de 110 KB llego truncado). Cada paso pesa <= 18 KB y es una transaccion.
+- **Leccion:** un script destructivo no convive con los pasos de instalacion; copia de seguridad y comprobar el proyecto antes de cualquier script de esquema.
+- **Endurecimiento de politicas RLS (revision de seguridad, 28/10):** `sessions` exige que el paciente referenciado sea del examinador, y `session_indicators` y `reports` exigen `validated_by = auth.uid()` (o NULL), todo con `WITH CHECK`, como ya tenia `appointments`. Entra en `schema.sql` (y por tanto en `desde-cero/`) y en la revision Alembic `0004_politicas_con_with_check` para bases existentes. La politica `profiles ... WITH CHECK (true)` se mantiene a proposito (L-006: el disparador de registro corre con `auth.uid()` nulo) y no es explotable: `id` es PK y FK a `auth.users`. **Sin verificar contra la base real** (esta vacia): al reconstruirla, correr la suite de integracion y comprobar que crear sesion, validar indicadores y validar informe siguen funcionando.

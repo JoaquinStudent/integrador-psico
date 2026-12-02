@@ -128,6 +128,9 @@ ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "own profile readable"  ON profiles FOR SELECT USING (auth.uid() = id);
 CREATE POLICY "own profile updatable" ON profiles FOR UPDATE USING (auth.uid() = id);
 -- El trigger inserta con SECURITY DEFINER pero la policy tiene que permitirlo (L-006).
+-- Se mantiene permisiva a proposito (L-006): durante el registro auth.uid() es NULL y el
+-- disparador necesita insertar. No es explotable: `id` es clave primaria y FK a auth.users, y
+-- cada cuenta ya tiene su perfil, asi que no se puede crear uno nuevo ni pisar uno existente.
 CREATE POLICY "trigger can insert"    ON profiles FOR INSERT WITH CHECK (true);
 
 -- SET search_path = public es obligatorio o el trigger no encuentra profiles (DT-004).
@@ -192,7 +195,14 @@ CREATE INDEX idx_sessions_status     ON sessions(status) WHERE status <> 'comple
 
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "own sessions" ON sessions FOR ALL USING (auth.uid() = created_by);
+-- WITH CHECK: la sesion no solo debe ser tuya, tambien el paciente al que apunta. Sin esto,
+-- una escritura directa podria colgar una sesion de un paciente ajeno si se conoce su UUID.
+CREATE POLICY "own sessions" ON sessions FOR ALL
+    USING (auth.uid() = created_by)
+    WITH CHECK (
+        auth.uid() = created_by
+        AND EXISTS (SELECT 1 FROM patients p WHERE p.id = patient_id AND p.created_by = auth.uid())
+    );
 
 -- Helper: toda tabla hija de sessions usa esto en su policy.
 CREATE OR REPLACE FUNCTION owns_session(sid UUID)
@@ -421,7 +431,10 @@ CREATE INDEX idx_session_indicators_code   ON session_indicators(indicator_code)
 CREATE INDEX idx_session_indicators_status ON session_indicators(session_id, status);
 
 ALTER TABLE session_indicators ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "via session" ON session_indicators FOR ALL USING (owns_session(session_id));
+-- WITH CHECK: quien valida es quien firma; no se puede atribuir una validacion a otro profesional.
+CREATE POLICY "via session" ON session_indicators FOR ALL
+    USING (owns_session(session_id))
+    WITH CHECK (owns_session(session_id) AND (validated_by IS NULL OR validated_by = auth.uid()));
 
 -- =============================================================================
 -- PARTE 8 — INFORME
@@ -442,7 +455,9 @@ CREATE TABLE reports (
 );
 
 ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "via session" ON reports FOR ALL USING (owns_session(session_id));
+CREATE POLICY "via session" ON reports FOR ALL
+    USING (owns_session(session_id))
+    WITH CHECK (owns_session(session_id) AND (validated_by IS NULL OR validated_by = auth.uid()));
 
 -- v1: reports.sections_json JSONB[]
 -- Las 9 secciones estandar del informe psicologico.
@@ -484,3 +499,47 @@ CREATE TRIGGER touch_reports BEFORE UPDATE ON reports
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER touch_report_sections BEFORE UPDATE ON report_sections
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+
+-- =============================================================================
+-- PARTE 9 — AGENDA Y GOOGLE CALENDAR (migracion 0003, SPEC-CAL-01)
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE TABLE appointments (
+    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    patient_id      UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    test_id         UUID NOT NULL REFERENCES tests(id),
+    created_by      UUID NOT NULL REFERENCES profiles(id),
+    starts_at       TIMESTAMPTZ NOT NULL,
+    ends_at         TIMESTAMPTZ NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'scheduled'
+                    CHECK (status IN ('scheduled', 'started', 'cancelled')),
+    notes           TEXT,
+    session_id      UUID REFERENCES sessions(id) ON DELETE SET NULL,
+    google_event_id TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (ends_at > starts_at),
+    EXCLUDE USING gist (created_by WITH =, tstzrange(starts_at, ends_at) WITH &&)
+        WHERE (status <> 'cancelled')
+);
+CREATE INDEX idx_appointments_patient ON appointments(patient_id);
+CREATE INDEX idx_appointments_test    ON appointments(test_id);
+CREATE INDEX idx_appointments_session ON appointments(session_id);
+ALTER TABLE appointments ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "own appointments" ON appointments FOR ALL
+    USING (auth.uid() = created_by)
+    WITH CHECK (
+        auth.uid() = created_by
+        AND EXISTS (SELECT 1 FROM patients p WHERE p.id = patient_id AND p.created_by = auth.uid())
+        AND (session_id IS NULL OR owns_session(session_id))
+    );
+
+CREATE TABLE google_connections (
+    user_id       UUID PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    refresh_token TEXT NOT NULL,
+    connected_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE google_connections ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "own google connection" ON google_connections FOR ALL USING (auth.uid() = user_id);

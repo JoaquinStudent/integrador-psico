@@ -13,6 +13,13 @@
   --color-border: rgba(107, 95, 168, 0.2);
   --color-border-active: #6B5FA8;
 
+  /* Alias: estos nombres se usaban en el CSS sin estar definidos (fondos y botones invisibles). */
+  --color-action: var(--color-primary);
+  --color-background: var(--color-bg);
+  --text-secondary: var(--color-text-secondary);
+  --border: var(--color-border);
+  --radius-md: 8px;
+
   --color-amber: #C97A1F;
   --color-amber-bg: rgba(201, 122, 31, 0.1);
   --color-green: #2E7D5B;
@@ -132,7 +139,15 @@ body {
   cursor: not-allowed;
 }
 
+a.btn, a.btn:hover { text-decoration: none; }
+
 .btn-link {
+  /* También se usa en <button>: sin esto el navegador lo pinta como botón gris. */
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
   color: var(--color-primary);
   text-decoration: none;
   font-weight: 600;
@@ -952,7 +967,11 @@ body {
   margin-bottom: 16px;
 }
 
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
 .summary-label {
+  display: block;
+  margin-bottom: 4px;
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
@@ -1022,54 +1041,107 @@ body {
 .patient-cta:hover { background: #2A2A2A; }
 
 /* Drawing page */
+/* La toma es de la tablet: nada se selecciona, no hay menu contextual ni arrastre de
+   pagina, y un gesto accidental no debe poder recargar ni hacer zoom. */
+.patient-drawing {
+  flex-direction: column;
+  gap: 0;
+  padding: 16px 16px 0;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+.drawing-stage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+}
+
+/* La hoja ocupa lo que cabe sin deformarse, vertical u horizontal. */
 .drawing-paper {
-  width: min(1100px, 90vw);
-  aspect-ratio: 1100 / 850;
+  --reservado: 104px; /* barra de controles + margenes */
+  width: min(calc(100vw - 32px), calc((100dvh - var(--reservado)) * var(--ratio, 1.294)));
+  aspect-ratio: var(--ratio, 1.294);
   background: #fff;
   border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.04);
   overflow: hidden;
 }
 
 .drawing-controls {
-  position: fixed;
-  bottom: 32px;
-  right: 32px;
+  flex: 0 0 auto;
+  height: 88px;
+  padding-bottom: env(safe-area-inset-bottom, 0);
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  width: 100%;
 }
 
 .drawing-btn {
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   border: 1px solid #E5E5E5;
   background: #fff;
-  color: #9A9A9A;
+  color: #6B6B6B;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
 .drawing-btn:hover { color: #1C1C1C; border-color: #9A9A9A; }
 .drawing-btn:disabled { opacity: 0.3; cursor: default; }
-.drawing-btn.active { color: var(--color-primary); border-color: var(--color-primary); background: rgba(69,58,125,0.06); }
+.drawing-btn.active { color: var(--color-primary); border-color: var(--color-primary); background: rgba(69,58,125,0.08); }
 
 .drawing-btn-finish {
-  padding: 10px 24px;
+  min-height: 56px;
+  padding: 0 32px;
   border-radius: 999px;
-  border: 1px solid #E5E5E5;
+  border: 1px solid #D5D5D5;
   background: #fff;
-  color: #9A9A9A;
-  font-size: 14px;
+  color: #1C1C1C;
+  font-size: 16px;
   font-weight: 500;
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s;
 }
-.drawing-btn-finish:hover { color: #1C1C1C; border-color: #9A9A9A; }
+.drawing-btn-finish:hover { border-color: #1C1C1C; }
 .drawing-btn-finish:disabled { opacity: 0.5; cursor: default; }
+
+/* Confirmacion neutra de "Terminé": sin elogio ni evaluacion. */
+.drawing-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(28, 28, 28, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+.drawing-modal-card {
+  background: #fff;
+  border-radius: 12px;
+  padding: 32px;
+  max-width: 440px;
+  width: calc(100vw - 48px);
+  text-align: center;
+  display: grid;
+  gap: 12px;
+}
+.drawing-modal-card h2 { font-size: 24px; font-weight: 600; color: #1C1C1C; }
+.drawing-modal-card p { color: #6B6B6B; }
+.drawing-modal-actions { display: flex; gap: 12px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+.drawing-modal-actions .patient-cta { margin-top: 0; min-height: 52px; padding: 0 28px; }
+.patient-cta.secondary { background: #fff; color: #1C1C1C; border: 1px solid #D5D5D5; }
+.patient-cta.secondary:hover { background: #F5F5F4; }
 
 /* ============================
    Sprint 2 — Examiner Session
@@ -1368,6 +1440,7 @@ body {
   padding: 20px;
   display: flex;
   flex-direction: column;
+  overflow-y: auto; /* el dibujo va primero; grabación y transcripción desplazan debajo */
 }
 .drawing-meta {
   display: flex;
@@ -1388,7 +1461,8 @@ body {
   border: 1px solid var(--color-border);
 }
 .drawing-preview {
-  flex: 1;
+  flex: 0 0 auto;
+  min-height: 260px;
   background: var(--color-background);
   border-radius: 12px;
   overflow: hidden;
@@ -2132,3 +2206,40 @@ body {
   background: var(--color-amber-bg); color: var(--color-text);
   font-size: 12px; line-height: 1.45;
 }
+
+/* Grabación de la sesión: reproductor y transcripción */
+.recording-card { border: 1px solid var(--border, #e2e0ee); border-radius: 12px; padding: 14px 16px; margin: 12px 0; background: #fff; }
+.recording-head, .recording-transcript-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+.recording-duration { color: #6B6885; font-variant-numeric: tabular-nums; }
+.recording-transcript { margin-top: 12px; }
+.recording-segments { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 6px; }
+
+.report-suggestion { background: #FFF6E5; border: 1px solid #F0D49A; border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; color: #6B4E00; font-size: 0.9rem; }
+
+/* Listas (sesiones, informes): búsqueda + filtros con conteo */
+.list-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md); }
+.list-toolbar .search-bar { flex: 1 1 240px; max-width: 360px; margin: 0; }
+.list-toolbar .filter-group { margin: 0; }
+.filter-count { display: inline-block; min-width: 20px; margin-left: 4px; padding: 0 6px; border-radius: 10px; background: rgba(107, 95, 168, 0.12); font-size: 0.75rem; font-variant-numeric: tabular-nums; text-align: center; }
+.filter-chip.active .filter-count { background: rgba(255, 255, 255, 0.25); }
+.data-table .cell-action { text-align: right; white-space: nowrap; }
+
+/* Panel: próximas citas */
+.upcoming-list { list-style: none; margin: 0; padding: 4px 16px; }
+.upcoming-list li { display: grid; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--color-border, #E6E4F0); font-size: 14px; }
+.upcoming-list li:last-child { border-bottom: none; }
+.dashboard-sidebar .section-title { margin: 0 0 12px; }
+
+/* Avisos (reemplazan a alert()) */
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: flex-start; gap: 12px; max-width: min(560px, calc(100vw - 32px));
+  padding: 12px 16px; border-radius: var(--radius); font-size: 14px; line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(37, 29, 75, 0.18); background: #fff; border: 1px solid var(--color-border);
+}
+.toast-error { border-left: 4px solid #C0523F; color: #8A2F20; }
+.toast-info { border-left: 4px solid var(--color-primary); color: var(--color-text); }
+.toast-close { background: none; border: none; font-size: 18px; line-height: 1; cursor: pointer; color: inherit; padding: 0 2px; }
+.indicator-info { margin: 4px 0 10px 32px; padding: 8px 12px; font-size: 13px; line-height: 1.5; background: var(--color-bg); border-left: 3px solid var(--color-primary); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.validate-hint { font-size: 13px; color: var(--color-text-secondary); margin: 0 0 12px; }
+.notes-hint { font-size: 12px; line-height: 1.45; color: var(--color-amber); margin: 0 0 8px; }

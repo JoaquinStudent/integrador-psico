@@ -106,13 +106,17 @@ def test_catalogo_de_tests(cliente_a):
 def test_catalogo_de_indicadores(cliente_a):
     r = cliente_a.get("/api/v1/tests/PBLL/indicators")
     assert r.status_code == 200
-    assert len(r.json()) == 201
+    codigos = [i["code"] for i in r.json()]
+    # C y D no se modelan (Cap. 1, Lin et al. 2022). Si falla, falta correr
+    # sdd/database/seed-catalog.sql: el seed desactiva las filas que dejo una siembra anterior.
+    assert not [c for c in codigos if c.startswith(("EXP-", "DEF-"))]
+    assert len(codigos) == 183
 
 
 def test_checklist_de_verificacion_profesional(cliente_a):
     """Los `manual` son los que exigen juicio del examinador."""
     r = cliente_a.get("/api/v1/tests/PBLL/indicators?detection=manual")
-    assert len(r.json()) == 153
+    assert len(r.json()) == 140  # 183 activos = 23 auto + 20 semi + 140 manual (DT-033)
 
 
 def test_indicadores_por_seccion(cliente_a):
@@ -124,6 +128,38 @@ def test_indicadores_por_seccion(cliente_a):
 def test_marcas_y_actitudes(cliente_a):
     assert len(cliente_a.get("/api/v1/catalogs/quick-marks").json()) == 6
     assert len(cliente_a.get("/api/v1/catalogs/attitudes").json()) == 8
+
+
+# =============================================================================
+# Perfil profesional (RF-02)
+# =============================================================================
+
+
+def test_el_perfil_es_el_propio(cliente_a):
+    r = cliente_a.get("/api/v1/profile")
+    assert r.status_code == 200, r.text
+    assert r.json()["full_name"]
+
+
+def test_actualizar_perfil_persiste_matricula_y_especialidad(cliente_a):
+    r = cliente_a.patch(
+        "/api/v1/profile",
+        json={"license_number": "CPsP 12345", "specialty": "Psicologia clinica"},
+    )
+    assert r.status_code == 200, r.text
+    otra = cliente_a.get("/api/v1/profile").json()
+    assert otra["license_number"] == "CPsP 12345"
+    assert otra["specialty"] == "Psicologia clinica"
+
+
+def test_el_perfil_no_acepta_nombre_vacio(cliente_a):
+    assert cliente_a.patch("/api/v1/profile", json={"full_name": "  "}).status_code == 422
+
+
+def test_editar_mi_perfil_no_toca_el_de_otro_examinador(cliente_a, cliente_b):
+    antes = cliente_b.get("/api/v1/profile").json()
+    cliente_a.patch("/api/v1/profile", json={"specialty": "Solo de A"})
+    assert cliente_b.get("/api/v1/profile").json() == antes
 
 
 # =============================================================================
@@ -280,6 +316,23 @@ def test_finalizar_es_idempotente(cliente_a):
     _activar(cliente_a, sid)
     assert cliente_a.post(f"/api/v1/sessions/{sid}/finalize").status_code == 200
     assert cliente_a.post(f"/api/v1/sessions/{sid}/finalize").status_code == 200
+
+
+def test_cancelar_una_sesion_activa_la_conserva_como_cancelada(cliente_a):
+    """RF-13: la sesión cancelada queda registrada, no se borra."""
+    sid = _sesion(cliente_a)
+    _activar(cliente_a, sid)
+    r = cliente_a.patch(f"/api/v1/sessions/{sid}", json={"status": "cancelled"})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    assert cliente_a.get(f"/api/v1/sessions/{sid}").json()["status"] == "cancelled"
+
+
+def test_una_sesion_cancelada_no_se_reabre_ni_se_finaliza(cliente_a):
+    sid = _sesion(cliente_a)
+    cliente_a.patch(f"/api/v1/sessions/{sid}", json={"status": "cancelled"})
+    assert cliente_a.patch(f"/api/v1/sessions/{sid}", json={"status": "active"}).status_code == 409
+    assert cliente_a.post(f"/api/v1/sessions/{sid}/finalize").status_code == 409
 
 
 # =============================================================================
@@ -450,3 +503,99 @@ def test_el_panel_no_expone_pacientes_de_otro_examinador(cliente_a, cliente_b):
     sid = _sesion(cliente_a)
     recientes = cliente_b.get("/api/v1/dashboard/summary").json()["recent_sessions"]
     assert sid not in {s["id"] for s in recientes}
+
+
+# =============================================================================
+# Audio de la sesion: el examinador puede escucharlo
+# =============================================================================
+
+
+def test_audio_de_una_grabacion_inexistente_es_404(cliente_a):
+    r = cliente_a.get("/api/v1/recordings/00000000-0000-0000-0000-000000000000/audio")
+    assert r.status_code == 404
+
+
+def test_audio_sin_token_es_401():
+    from starlette.testclient import TestClient
+
+    from psicograma.adapter.inbound.http.app import create_app
+
+    r = TestClient(create_app()).get(
+        "/api/v1/recordings/00000000-0000-0000-0000-000000000000/audio"
+    )
+    assert r.status_code == 401
+
+
+# --- Agenda de citas (SPEC-CAL-01). Requiere aplicada la migracion 0003 ----------
+
+
+def _cita(cliente, pid, hora=10, dur=60, dia=None):
+    """Cada test usa un dia propio: el examinador A es compartido por toda la corrida."""
+    import datetime as dt
+    import random
+
+    dia = dia or dt.date(2040, 1, 1) + dt.timedelta(days=random.randrange(3000))
+    ini = dt.datetime(dia.year, dia.month, dia.day, hora, tzinfo=dt.UTC)
+    return cliente.post(
+        "/api/v1/appointments",
+        json={
+            "patient_id": pid,
+            "starts_at": ini.isoformat(),
+            "ends_at": (ini + dt.timedelta(minutes=dur)).isoformat(),
+        },
+    ), dia
+
+
+def _pid(cliente):
+    return cliente.post("/api/v1/patients", json=_paciente()).json()["id"]
+
+
+def test_agendar_una_cita(cliente_a):
+    r, _ = _cita(cliente_a, _pid(cliente_a))
+    assert r.status_code == 201, r.text
+    assert r.json()["status"] == "scheduled"
+    assert r.json()["google_sync"] == "off"
+
+
+def test_los_cruces_dan_409_y_el_limite_se_acepta(cliente_a):
+    pid = _pid(cliente_a)
+    r, dia = _cita(cliente_a, pid, hora=10)
+    assert r.status_code == 201
+    assert _cita(cliente_a, pid, hora=10, dia=dia)[0].status_code == 409
+    assert _cita(cliente_a, pid, hora=11, dia=dia)[0].status_code == 201  # contigua
+
+
+def test_cancelar_libera_el_horario(cliente_a):
+    pid = _pid(cliente_a)
+    r, dia = _cita(cliente_a, pid)
+    cid = r.json()["id"]
+    assert cliente_a.post(f"/api/v1/appointments/{cid}/cancel").json()["status"] == "cancelled"
+    assert _cita(cliente_a, pid, dia=dia)[0].status_code == 201
+
+
+def test_fin_antes_del_inicio_es_422(cliente_a):
+    r, _ = _cita(cliente_a, _pid(cliente_a), dur=-30)
+    assert r.status_code == 422
+
+
+def test_iniciar_crea_la_sesion_una_sola_vez(cliente_a):
+    r, _ = _cita(cliente_a, _pid(cliente_a))
+    cid = r.json()["id"]
+    ini = cliente_a.post(f"/api/v1/appointments/{cid}/start")
+    assert ini.status_code == 200 and ini.json()["status"] == "started"
+    sid = ini.json()["session_id"]
+    assert cliente_a.get(f"/api/v1/sessions/{sid}").json()["status"] == "setup"
+    assert cliente_a.post(f"/api/v1/appointments/{cid}/start").status_code == 409
+
+
+def test_cita_de_otro_examinador_es_404(cliente_a, cliente_b):
+    r, _ = _cita(cliente_a, _pid(cliente_a))
+    cid = r.json()["id"]
+    assert cliente_b.post(f"/api/v1/appointments/{cid}/cancel").status_code == 404
+    assert cliente_b.post(f"/api/v1/appointments/{cid}/start").status_code == 404
+    assert cliente_b.patch(f"/api/v1/appointments/{cid}", json={"notes": "x"}).status_code == 404
+
+
+def test_google_sin_conectar(cliente_a):
+    r = cliente_a.get("/api/v1/integrations/google")
+    assert r.status_code == 200 and r.json()["connected"] is False

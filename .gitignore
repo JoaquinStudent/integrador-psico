@@ -6,3 +6,6 @@ dist-ssr
 .DS_Store
 *.log
 .vite
+
+# Material de referencia de terceros: no se sube
+referencia-ink-playground/

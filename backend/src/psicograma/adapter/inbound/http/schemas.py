@@ -63,6 +63,7 @@ class PatientOut(Model):
     age: int | None = None
     evaluation_count: int | None = None
     has_pending_evaluation: bool | None = None
+    last_evaluation_at: dt.datetime | None = None
     anonymized_at: dt.datetime | None = None
 
 
@@ -360,3 +361,92 @@ class DashboardSummary(Model):
     pending_analysis: int
     active_patients: int
     recent_sessions: list[SessionOut]
+
+
+# --- Perfil profesional -------------------------------------------------------
+
+
+class ProfileOut(Model):
+    id: UUID
+    full_name: str
+    license_number: str | None
+    specialty: str | None
+
+
+class ProfilePatch(Model):
+    full_name: str | None = None
+    license_number: str | None = None
+    specialty: str | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def _nombre_no_vacio(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("el nombre no puede quedar vacio")
+        return v.strip() if v else v
+
+
+# =============================================================================
+# Agenda y Google Calendar (SPEC-CAL-01)
+# =============================================================================
+
+
+class AppointmentIn(Model):
+    patient_id: UUID
+    test_code: str = "PBLL"
+    starts_at: dt.datetime
+    ends_at: dt.datetime
+    notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def _con_zona(cls, v: dt.datetime) -> dt.datetime:
+        if v.tzinfo is None:
+            raise ValueError("la fecha debe incluir zona horaria")
+        return v
+
+    @field_validator("ends_at")
+    @classmethod
+    def _fin_posterior(cls, v: dt.datetime, info) -> dt.datetime:
+        ini = info.data.get("starts_at")
+        if ini and not ini < v <= ini + dt.timedelta(hours=8):
+            raise ValueError("la cita debe terminar despues de empezar y durar maximo 8 horas")
+        return v
+
+
+class AppointmentPatch(Model):
+    starts_at: dt.datetime | None = None
+    ends_at: dt.datetime | None = None
+    notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def _con_zona(cls, v: dt.datetime | None) -> dt.datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("la fecha debe incluir zona horaria")
+        return v
+
+
+class AppointmentOut(Model):
+    id: UUID
+    patient_id: UUID
+    patient_name: str
+    test_code: str
+    starts_at: dt.datetime
+    ends_at: dt.datetime
+    status: Literal["scheduled", "started", "cancelled"]
+    notes: str | None
+    session_id: UUID | None
+    en_google: bool
+    # Solo en las respuestas que escriben: off = sin Google conectado.
+    google_sync: Literal["off", "ok", "error"] | None = None
+
+
+class GoogleStatusOut(Model):
+    configured: bool
+    connected: bool
+    connected_at: dt.datetime | None = None
+
+
+class GoogleConnectOut(Model):
+    url: str

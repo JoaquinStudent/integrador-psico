@@ -5,16 +5,18 @@ import type { LiveMetrics as MetricsType } from '../canvas/metricsCalculator'
 import { formatTime } from '../canvas/metricsCalculator'
 import { deserializeStrokes } from '../canvas/serialization'
 import { CanvasMirror } from '../canvas/CanvasMirror'
+import { dimensiones, giroLaHoja } from '../canvas/orientation'
 import { LiveMetrics } from '../components/session/LiveMetrics'
 import { ObservationsPanel } from '../components/session/ObservationsPanel'
 import { ProtocolPanel } from '../components/session/ProtocolPanel'
 import { TabletLinkCard } from '../components/session/TabletLinkCard'
-import { useSession, finalizeSession } from '../lib/sessions'
+import { useSession, finalizeSession, cancelSession } from '../lib/sessions'
 import { createSessionChannel, subscribeToStrokes, subscribeToMetrics, subscribeToStatus, type TabletStatus } from '../lib/realtime'
 import { AudioRecorder } from '../components/session/AudioRecorder'
 import { createAudioRecorder, type AudioRecorderState } from '../lib/audioRecorder'
 import { faseDeSesion } from '../lib/protocoloPbll'
-import { api } from '../lib/apiClient'
+import { api, mensajeDeError } from '../lib/apiClient'
+import { Toast } from '../components/ui/Toast'
 import type { Consent } from '../types/api'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
@@ -39,6 +41,7 @@ export function ExaminerSessionPage() {
   const { id: sessionId } = useParams()
   const navigate = useNavigate()
   const { session, patient, loading } = useSession(sessionId)
+  const [aviso, setAviso] = useState<string | null>(null)
   // Mientras carga vale `false`: mejor no enganchar nada que enganchar y desenganchar.
   const enVivo = !!session && EN_VIVO.includes(session.status)
   const [strokes, setStrokes] = useState<Stroke[]>([])
@@ -115,7 +118,14 @@ export function ExaminerSessionPage() {
     )
     subscribeToMetrics(ch, (m) => setMetrics(m as MetricsType))
     subscribeToStatus(ch, (s) => {
-      setTablet(s)
+      // Se fusiona con lo anterior: el último aviso de la tablet es «me desconecto» y
+      // reemplazar el estado borraba que el paciente ya había terminado.
+      setTablet(prev => ({
+        ...(prev ?? {}),
+        ...s,
+        patientFinished: Boolean(prev?.patientFinished || s.patientFinished),
+        drawingStarted: Boolean(prev?.drawingStarted || s.drawingStarted),
+      }) as TabletStatus)
       ultimaSenalRef.current = Date.now()
       setTabletViva(true)
     })
@@ -181,6 +191,18 @@ export function ExaminerSessionPage() {
     navigate(`/sesion/${sessionId}/observaciones`)
   }
 
+  const handleCancel = async () => {
+    if (!sessionId || !confirm('¿Cancelar esta sesión? Quedará registrada como cancelada y no se podrá reanudar.')) return
+    // Mismo motivo que al finalizar: parar el grabador antes de salir de la pantalla.
+    if (audio.status === 'recording') recorderRef.current?.stop()
+    try {
+      await cancelSession(sessionId)
+      navigate('/sesiones')
+    } catch (e) {
+      setAviso(mensajeDeError(e))
+    }
+  }
+
   if (loading) return <div style={{ padding: 40, color: '#6B6885' }}>Cargando sesión...</div>
   if (!session) return <div style={{ padding: 40 }}>Sesión no encontrada</div>
 
@@ -231,7 +253,34 @@ export function ExaminerSessionPage() {
     )
   }
 
+  // Sin consentimiento firmado no se entrega la tablet. Una sesión que se queda en
+  // `setup` (el asistente se cerró antes de firmar) no debe poder continuar.
+  if (session.status === 'setup') {
+    return (
+      <div className="session-closed">
+        <div className="session-closed-card">
+          <span className="badge badge-amber">Por configurar</span>
+          <h1 className="page-title">{patient?.full_name ?? 'Paciente'}</h1>
+          <p className="page-subtitle">
+            Esta sesión no tiene el consentimiento firmado, así que no se puede iniciar la toma.
+          </p>
+          <div className="session-closed-actions">
+            <button className="btn btn-primary" onClick={() => navigate('/sesiones/nueva')}>
+              Crear sesión con consentimiento
+            </button>
+            <button className="btn btn-secondary" onClick={handleCancel}>Cancelar esta sesión</button>
+            <button className="btn btn-secondary" onClick={() => navigate('/sesiones')}>Volver a sesiones</button>
+          </div>
+        </div>
+        <Toast message={aviso} onClose={() => setAviso(null)} />
+      </div>
+    )
+  }
+
   const isFinished = tablet?.patientFinished === true
+  // La hoja que el paciente esta usando (RF-17); sin dato, la que se le entrega.
+  const orientacion = tablet?.orientation ?? 'horizontal'
+  const hoja = dimensiones(orientacion)
   // Conectada es "dijo que sí y sigue diciéndolo". Una tablet que se apaga deja de
   // reemitir, y sin esta comprobación quedaba marcada como conectada para siempre.
   const isConnected = tablet?.connected === true && (isFinished || tabletViva)
@@ -240,6 +289,7 @@ export function ExaminerSessionPage() {
 
   return (
     <div className="examiner-session">
+      <Toast message={aviso} onClose={() => setAviso(null)} />
       <div className="session-bar">
         <div className="session-bar-left">
           <span className="session-patient-name">{patient?.full_name ?? '...'}</span>
@@ -254,6 +304,7 @@ export function ExaminerSessionPage() {
           <AudioRecorder state={audio} onToggle={alternarGrabacion} allowed={audioPermitido} />
         </div>
         <div className="session-bar-right">
+          <button className="btn btn-secondary" onClick={handleCancel}>Cancelar sesión</button>
           <button className="btn-finalize" onClick={handleFinalize}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
             Finalizar sesión
@@ -273,13 +324,15 @@ export function ExaminerSessionPage() {
                 <span className="status-dot" />
                 {isConnected ? 'Tablet conectada' : 'Sin conexión'}
               </span>
-              <span className="badge-info">Orientación: horizontal</span>
+              <span className="badge-info" title="El manual toma el cambio de posición del papel como una primera señal interpretable">
+                Hoja: {orientacion}{giroLaHoja(orientacion) ? ' · el paciente la giró' : ''}
+              </span>
             </div>
           </div>
           <div className="mirror-container">
             {isConnected || strokes.length > 0 ? (
               <>
-                <CanvasMirror strokes={strokes} />
+                <CanvasMirror strokes={strokes} width={hoja.width} height={hoja.height} />
                 {isDrawing && (
                   <div className="drawing-indicator">Paciente dibujando...</div>
                 )}
