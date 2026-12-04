@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import html
 import logging
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Response, status
 
+from .....adapter.outbound import simple_pdf
 from .....adapter.outbound.llm.drafter import LlmNoDisponible, build_drafter, draft_all
 from .....config.container import Reports
 from .....domain.model import CONCLUSIONS_SECTION
@@ -148,23 +150,90 @@ async def validate_report(report_id: UUID, reports: Reports) -> ReportOut:
 
 
 def _pdf(report, patient, sections) -> bytes:
+    # WeasyPrint da mejor maquetación, pero necesita pango/cairo del sistema. Sin
+    # ellos el import falla con OSError (no ImportError) — el caso normal en
+    # Windows —, y antes eso terminaba en un 500 y el informe no se podía descargar.
     try:
         from weasyprint import HTML
-    except ImportError as exc:
-        raise RuntimeError("WeasyPrint no está instalado") from exc
+    except (ImportError, OSError) as exc:
+        logger.info("WeasyPrint no disponible (%s); PDF con el escritor simple", exc)
+        return _pdf_simple(report, patient, sections)
     body = "".join(
         f"<section><h2>{s.section_number}. {html.escape(s.title)}</h2>"
         f"<div>{html.escape(s.content).replace(chr(10), '<br>')}</div></section>"
         for s in sections
     )
     document = f"""<!doctype html><html><head><meta charset='utf-8'>
-    <style>@page {{ size:A4; margin:20mm; }} body {{ font-family:Arial,sans-serif; color:#243447; }}
-    h1 {{ color:#176b87; }} h2 {{ color:#176b87; border-bottom:1px solid #d8e4e8; }}
+    <style>@page {{ size:A4; margin:28mm 25mm 26mm;
+      @bottom-right {{ content:"Página " counter(page) " de " counter(pages); font-size:9pt; }} }}
+    body {{ font-family:'Times New Roman',Times,serif; font-size:11pt; color:#000;
+      text-align:justify; line-height:1.45; }}
+    h1 {{ color:#251D4B; text-align:center; letter-spacing:1px; }}
+    h2 {{ color:#251D4B; font-size:12.5pt; border-bottom:1px solid #251D4B; text-align:left; }}
     section {{ page-break-inside:avoid; margin-bottom:18px; }}
     .meta {{ color:#52636d; margin-bottom:24px; }}</style></head><body>
     <h1>Informe psicológico</h1><div class='meta'>Paciente: {html.escape(patient.full_name)}<br>
     Estado: Validado<br>Informe: {report.id}</div>{body}</body></html>"""
     return HTML(string=document).write_pdf()
+
+
+_SEXO = {"M": "Masculino", "F": "Femenino", "U": "No especificado"}
+
+
+def _fecha(value) -> str:
+    return value.strftime("%d/%m/%Y") if value else "—"
+
+
+def _ficha(report, patient) -> list[tuple[str, str]]:
+    """Datos de identificación. Los atributos se leen con getattr: en los tests el
+    paciente es un objeto mínimo y la ficha muestra solo lo que haya."""
+    rows = [("Paciente:", patient.full_name)]
+    if documento := getattr(patient, "document_number", None):
+        rows.append(("Documento:", documento))
+    if nacimiento := getattr(patient, "birth_date", None):
+        hoy = date.today()
+        cumplio = (hoy.month, hoy.day) >= (nacimiento.month, nacimiento.day)
+        edad = hoy.year - nacimiento.year - (0 if cumplio else 1)
+        rows.append(("Fecha de nacimiento:", f"{_fecha(nacimiento)} ({edad} años)"))
+    if sexo := getattr(patient, "sex", None):
+        rows.append(("Sexo:", _SEXO.get(sexo, sexo)))
+    rows.append(("Prueba aplicada:", "Persona bajo la lluvia (PBLL)"))
+    rows.append(("Fecha de validación:", _fecha(getattr(report, "validated_at", None))))
+    rows.append(("N.º de informe:", str(report.id).split("-")[0].upper()))
+    return rows
+
+
+def _pdf_simple(report, patient, sections) -> bytes:
+    doc = simple_pdf.Document(
+        running_header=f"Informe psicológico — {patient.full_name}",
+        footer_left="Documento confidencial — uso exclusivamente profesional",
+    )
+    doc.centered("INFORME PSICOLÓGICO", 17)
+    doc.space(4)
+    doc.centered("Evaluación mediante técnica proyectiva gráfica", 11,
+                 simple_pdf.ITALIC, simple_pdf.GREY)
+    doc.space(14)
+    doc.rule(doc.y, width=1.0)
+    doc.space(6)
+    for label, value in _ficha(report, patient):
+        doc.field_row(label, value)
+    doc.space(10)
+    doc.rule(doc.y, width=1.0)
+    doc.space(8)
+
+    for s in sorted(sections, key=lambda s: s.section_number):
+        doc.heading(f"{s.section_number}. {s.title.upper()}")
+        doc.body(s.content or "")
+
+    # Firma: se mantiene junta en la misma página.
+    doc.ensure(110)
+    doc.space(60)
+    x0 = simple_pdf.PAGE_W - simple_pdf.MARGIN_X - 210
+    doc.rule(doc.y, x0=x0, x1=x0 + 210, width=0.6, color=simple_pdf.BLACK)
+    doc.space(14)
+    label = "Firma y sello del profesional"
+    doc.text_at(x0 + (210 - simple_pdf.text_width(label, 10)) / 2, doc.y, label, 10)
+    return doc.render()
 
 
 @router.get("/{report_id}/pdf")

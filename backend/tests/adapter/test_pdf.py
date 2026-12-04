@@ -10,14 +10,30 @@ from uuid import uuid4
 
 import pytest
 
-from psicograma.adapter.inbound.http.routers.reports import _pdf
+from psicograma.adapter.inbound.http.routers.reports import _pdf, _pdf_simple
 
-weasyprint = pytest.importorskip(
-    "weasyprint", exc_type=(ImportError, OSError), reason="WeasyPrint o pango no disponibles"
-)
+
+def test_el_pdf_simple_funciona_sin_weasyprint():
+    """El respaldo sin dependencias: es lo que se descarga en Windows."""
+    report = SimpleNamespace(id=uuid4())
+    patient = SimpleNamespace(full_name="Ñandú Pérez")
+    largo = "palabra " * 4000  # obliga a varias páginas
+    sections = [
+        SimpleNamespace(section_number=1, title="Filiación", content="Edad: 30 años (¿sí?)"),
+        SimpleNamespace(section_number=7, title="Interpretación", content=f"línea 1\n{largo}"),
+        SimpleNamespace(section_number=9, title="Conclusiones", content="emoji 😀 no rompe"),
+    ]
+    data = _pdf_simple(report, patient, sections)
+    assert data.startswith(b"%PDF-")
+    assert data.rstrip().endswith(b"%%EOF")
+    assert "Ñandú Pérez".encode("cp1252") in data
+    assert data.count(b"/Type /Page ") > 1
 
 
 def test_el_pdf_es_un_pdf_y_contiene_las_secciones():
+    pytest.importorskip(
+        "weasyprint", exc_type=(ImportError, OSError), reason="WeasyPrint o pango no disponibles"
+    )
     report = SimpleNamespace(id=uuid4())
     patient = SimpleNamespace(full_name="Ñandú Pérez")
     sections = [

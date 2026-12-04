@@ -29,6 +29,10 @@ export async function downloadReportPdf(reportId: string) {
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = `informe-${reportId}.pdf`
+  // Firefox ignora el click de un <a> que no está en el documento, y revocar la URL
+  // en el mismo tick puede cortar la descarga antes de que arranque.
+  document.body.appendChild(anchor)
   anchor.click()
-  URL.revokeObjectURL(url)
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
